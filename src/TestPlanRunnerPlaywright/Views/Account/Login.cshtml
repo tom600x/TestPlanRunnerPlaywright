@@ -1,0 +1,31 @@
+@model LoginModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+<section class="card login">
+    <h1>Choose tests. Run your pipeline.</h1>
+    <p class="context">Azure DevOps / @Model.Organization</p>
+    <p>Browse the projects your credential can access. No MSTest or NUnit association is required.</p>
+    @if (!ViewData.ModelState.IsValid)
+    {
+        <div asp-validation-summary="All" class="error" role="alert"></div>
+    }
+    @if (Model.EntraEnabled)
+    {
+        <form asp-action="Entra" method="post">
+            <button type="submit">Sign in with Microsoft Entra ID</button>
+        </form>
+        <p class="muted">Or use a personal access token.</p>
+    }
+    else
+    {
+        <p class="notice">Entra sign-in is disabled until the app registration is configured. PAT sign-in is available now.</p>
+    }
+    <form asp-action="Login" method="post">
+        <label asp-for="Pat">Azure DevOps PAT</label>
+        <input asp-for="Pat" type="password" autocomplete="off" required maxlength="256" />
+        <p class="muted">Required scopes: Project and Team (Read), Test Management (Read &amp; write), Work Items (Read), and Build (Read &amp; execute). Preparing missing test points also requires permission to create test configurations and assign suite configurations.</p>
+        <button type="submit">Sign in with PAT</button>
+    </form>
+    <p class="muted">The PAT stays in server memory for up to one hour. It is not stored in your browser or sent to the pipeline.</p>
+</section>

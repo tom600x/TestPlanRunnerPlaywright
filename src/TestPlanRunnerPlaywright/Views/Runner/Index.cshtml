@@ -1,0 +1,127 @@
+@model BrowseModel
+@{
+    ViewData["Title"] = "Select tests";
+    var selectedPlan = Model.Plans.FirstOrDefault(item => item.Id == Model.PlanId);
+    var selectedSuite = Model.Suites.FirstOrDefault(item => item.Id == Model.SuiteId);
+}
+<h1>Select the tests to run</h1>
+<p class="context">@Model.Organization / Pipeline launcher</p>
+<p>One pipeline run receives all checked case IDs. The pipeline executes them sequentially.</p>
+<section class="card selectors">
+    <form method="get">
+        <label for="projectId">Project</label>
+        <select id="projectId" name="projectId" data-submit required>
+            <option value="">Choose a project</option>
+            @foreach (var item in Model.Projects)
+            {
+                <option value="@item.Id" selected="@(item.Id == Model.ProjectId)">@item.Name</option>
+            }
+        </select>
+        <button class="secondary" type="submit">Load plans</button>
+    </form>
+    @if (Model.ProjectId.HasValue)
+    {
+        <form method="get">
+            <input type="hidden" name="projectId" value="@Model.ProjectId" />
+            <input id="planId" type="hidden" name="planId" value="@Model.PlanId" />
+            <label for="planCombobox">Test plan</label>
+            <div class="typeahead-control">
+                <input class="typeahead-combobox" id="planCombobox"
+                       type="text" list="planOptions" autocomplete="off" required
+                       placeholder="Type or choose a plan"
+                       value="@(selectedPlan is null ? "" : $"{selectedPlan.Name} (#{selectedPlan.Id})")"
+                       data-combobox-value="planId"
+                       data-clear-target="plan" />
+                <button class="clear-combobox" type="button" data-clear-for="planCombobox"
+                        aria-label="Clear test plan">Clear</button>
+            </div>
+            <datalist id="planOptions">
+                @foreach (var item in Model.Plans)
+                {
+                    <option value="@item.Name (#@item.Id)" data-id="@item.Id"></option>
+                }
+            </datalist>
+            <button class="secondary" type="submit">Load suites</button>
+        </form>
+    }
+    @if (Model.PlanId.HasValue)
+    {
+        <form method="get">
+            <input type="hidden" name="projectId" value="@Model.ProjectId" />
+            <input id="suitePlanId" type="hidden" name="planId" value="@Model.PlanId" />
+            <input id="suiteId" type="hidden" name="suiteId" value="@Model.SuiteId" />
+            <label for="suiteCombobox">Test suite</label>
+            <div class="typeahead-control">
+                <input class="typeahead-combobox" id="suiteCombobox"
+                       type="text" list="suiteOptions" autocomplete="off" required
+                       placeholder="Type or choose a suite"
+                       value="@(selectedSuite is null ? "" : $"{selectedSuite.Name} (#{selectedSuite.Id})")"
+                       data-combobox-value="suiteId"
+                       data-clear-target="suite" />
+                <button class="clear-combobox" type="button" data-clear-for="suiteCombobox"
+                        aria-label="Clear test suite">Clear</button>
+            </div>
+            <datalist id="suiteOptions">
+                @foreach (var item in Model.Suites)
+                {
+                    <option value="@item.Name (#@item.Id)" data-id="@item.Id"></option>
+                }
+            </datalist>
+            <button class="secondary" type="submit">Load tests</button>
+        </form>
+    }
+</section>
+@if (Model.SuiteId.HasValue)
+{
+    <section class="card">
+        <h2>Tests in this suite</h2>
+        <p class="muted">Only direct suite members are listed. Child suites are selected separately. Maximum 200 cases per run.</p>
+        @if (Model.Cases.Count == 0)
+        {
+            <p>This suite has no direct test cases.</p>
+        }
+        else
+        {
+            <form asp-action="Confirm" method="post">
+                <input type="hidden" name="ProjectId" value="@Model.ProjectId" />
+                <input type="hidden" name="PlanId" value="@Model.PlanId" />
+                <input type="hidden" name="SuiteId" value="@Model.SuiteId" />
+                <div class="test-toolbar">
+                    <label><input type="checkbox" id="select-all" /> Select all</label>
+                    <span id="selection-count" aria-live="polite">0 selected</span>
+                </div>
+                <table>
+                    <caption class="visually-hidden">Test cases in the selected suite</caption>
+                    <thead><tr><th scope="col">Select</th><th scope="col">Case ID</th><th scope="col">Test case</th></tr></thead>
+                    <tbody>
+                    @foreach (var item in Model.Cases)
+                    {
+                        <tr>
+                            <td><label class="case-choice"><input type="checkbox" name="TestCaseIds" value="@item.Id" /><span class="visually-hidden">Select case @item.Id: @item.Title</span></label></td>
+                            <td>@item.Id</td><td>@item.Title</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+                <label for="pipelineId">Build pipeline (YAML or Classic)</label>
+                <select id="pipelineId" name="PipelineId" required>
+                    @if (Model.Pipelines.Count == 0)
+                    {
+                        <option value="">No pipeline configured</option>
+                    }
+                    @foreach (var item in Model.Pipelines)
+                    {
+                        <option value="@item.Id" selected="@(item.Id == Model.DefaultPipelineId)">@item.Name (#@item.Id)</option>
+                    }
+                </select>
+                @if (!string.IsNullOrWhiteSpace(Model.PipelineNotice))
+                {
+                    <p class="notice">@Model.PipelineNotice</p>
+                }
+                <p class="notice">The pipeline must accept sourceProject, testPlanId, testSuiteId, testCaseIds and testPointIds. Its environment, scenario, pool and service connection defaults are used. Only administrator-allowed build pipelines are listed.</p>
+                <p id="preflight-notice">Checking verifies a nonblank Test Case action step and attached .xlsx or .json files. It also creates or assigns the "@Model.TestConfigurationName" test configuration where missing, preserving existing configurations. Invalid cases are listed before you decide whether to queue the valid cases. No pipeline is started by checking.</p>
+                <button type="submit" id="review-run" aria-describedby="preflight-notice" disabled="@(Model.Pipelines.Count == 0)">Check tests and prepare test points</button>
+            </form>
+        }
+    </section>
+}

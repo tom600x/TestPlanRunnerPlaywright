@@ -1,0 +1,49 @@
+@model ConfirmModel
+@{
+    ViewData["Title"] = "Confirm pipeline run";
+}
+<section class="card">
+    <h1>@(Model.Selection.Cases.Count == 0 ? "No runnable tests" : "Review checked tests")</h1>
+    <p><strong>@Model.Selection.Pipeline.Name</strong> in @Model.Selection.PipelineOrganization / @Model.Selection.PipelineProjectName</p>
+    <dl>
+        <dt>Plan / suite</dt><dd>@Model.Selection.PlanId / @Model.Selection.SuiteId</dd>
+        <dt>Ready case IDs</dt><dd>@Model.Selection.Parameters["testCaseIds"]</dd>
+        <dt>Test point IDs</dt><dd>@Model.Selection.Parameters["testPointIds"]</dd>
+        <dt>Test configuration</dt><dd>@Model.Selection.TestConfigurationName</dd>
+        <dt>Parameter transport</dt><dd>@(Model.Selection.Pipeline.IsYaml ? "YAML runtime parameters" : "Classic queue-time variables")</dd>
+    </dl>
+    <ul>
+        @foreach (var item in Model.Selection.Cases)
+        {
+            <li>@item.Id - @item.Title (test point @item.TestPointId)</li>
+        }
+    </ul>
+    @if (Model.Selection.InvalidCases.Count > 0)
+    {
+        <h2>Invalid cases will not run</h2>
+        <ul class="error">
+            @foreach (var item in Model.Selection.InvalidCases)
+            {
+                <li><strong>@item.Id - @item.Title:</strong> @string.Join(" ", item.Reasons)</li>
+            }
+        </ul>
+        <p>Correct these cases and check again, or explicitly exclude them below to run only the ready cases.</p>
+    }
+    <p class="notice">This queues a real build using the pipeline's default branch and other defaults. It may execute all tasks configured in that pipeline. Credentials are not passed to the run. The pipeline uses its own build-service identity to read attachments.</p>
+    @if (Model.Selection.Cases.Count > 0)
+    {
+        <form asp-action="Queue" method="post" data-queue>
+            <input type="hidden" name="nonce" value="@Model.Nonce" />
+            @if (Model.Selection.InvalidCases.Count > 0)
+            {
+                <label><input type="checkbox" name="excludeInvalidCases" value="true" required /> Exclude the @Model.Selection.InvalidCases.Count invalid case(s) listed above and run only the @Model.Selection.Cases.Count ready case(s).</label>
+            }
+            <button type="submit">Queue pipeline now</button>
+            <a asp-action="Index" asp-route-projectId="@Model.Selection.ProjectId" asp-route-planId="@Model.Selection.PlanId" asp-route-suiteId="@Model.Selection.SuiteId">Cancel</a>
+        </form>
+    }
+    else
+    {
+        <a asp-action="Index" asp-route-projectId="@Model.Selection.ProjectId" asp-route-planId="@Model.Selection.PlanId" asp-route-suiteId="@Model.Selection.SuiteId">Cancel</a>
+    }
+</section>

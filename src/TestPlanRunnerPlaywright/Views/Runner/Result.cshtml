@@ -1,0 +1,19 @@
+@{
+    ViewData["Title"] = "Pipeline queued";
+    var runId = TempData["RunId"] as string;
+    var url = TempData["RunUrl"] as string;
+}
+<section class="card">
+    @if (runId is not null && url is not null)
+    {
+        <h1>Pipeline run #@runId queued</h1>
+        <p>Queueing is not a test pass. Follow the run to see download and execution results.</p>
+        <a href="@url" target="_blank" rel="noopener noreferrer">Open pipeline run in Azure DevOps</a>
+    }
+    else
+    {
+        <h1>No new queue result</h1>
+        <p>Check Azure DevOps pipeline history for previously submitted runs.</p>
+    }
+    <p><a asp-action="Index">Select more tests</a></p>
+</section>

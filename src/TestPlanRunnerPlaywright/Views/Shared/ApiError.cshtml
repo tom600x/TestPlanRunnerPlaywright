@@ -1,0 +1,10 @@
+@model string
+@{
+    ViewData["Title"] = "Operation could not complete";
+}
+<section class="card">
+    <h1>Operation could not complete</h1>
+    <p class="error" role="alert">@Model</p>
+    <p><a asp-controller="Runner" asp-action="Index">Return to test selection</a></p>
+    <p><a asp-controller="Account" asp-action="Login">Sign in again</a></p>
+</section>

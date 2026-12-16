@@ -1,0 +1,13 @@
+@model ErrorViewModel
+@{
+    ViewData["Title"] = "Error";
+}
+<section class="card">
+    <h1>Unable to complete the request</h1>
+    <p class="error">An unexpected error occurred. If you were queueing a run, check Azure DevOps pipeline history before retrying.</p>
+    @if (Model.ShowRequestId)
+    {
+        <p><strong>Request ID:</strong> <code>@Model.RequestId</code></p>
+    }
+    <p><a asp-controller="Runner" asp-action="Index">Return to test selection</a></p>
+</section>
