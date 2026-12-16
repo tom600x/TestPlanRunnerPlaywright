@@ -13,8 +13,8 @@ application; it is not an extension inside Azure Test Plans.
 1. You author a workbook as `.json` or `.xlsx` using the
    [repository's file links and Copilot prompt](#3-write-a-good-copilot-prompt).
    Both are configurations for the same reusable Playwright engine; you do not
-   write scenario-specific TypeScript, NUnit, or MSTest tests. A local checkout
-   is not required to use the references or author a draft.
+   write scenario-specific source-code tests. A local checkout is not required
+   to use the references or author a draft.
 2. You attach the file directly to an Azure DevOps **Test Case** work item and
    add at least one nonblank action in the case's **Steps**.
 3. In the launcher, you select a project, plan, suite, cases and an approved
@@ -24,7 +24,7 @@ application; it is not an extension inside Azure Test Plans.
    sequentially, and records one overall result per selected test point. The
    launcher does not set Automation Status or record test results itself.
 
-The launcher queues **YAML or Classic build pipelines**, not Classic releases.
+The launcher queues **YAML or Classic build pipelines**.
 The supplied Playwright YAML pipelines are `azure-pipelines.yml` (self-hosted
 agent, local Chromium) and `azure-pipelines-workspace.yml` (Microsoft-hosted
 agent, remote Playwright Workspaces browsers). Both use the same test inputs.
@@ -102,9 +102,8 @@ by the app.
 Replace example IDs with your real Playwright pipeline IDs. `PipelineId` is the
 preselected pipeline and is always allowed; `AllowedPipelineIds` adds other
 approved build pipelines in the same pipeline organization/project. The checked-in
-example defaults to `15` and allows `14` and `15`; `14` is a historical
-download-only pipeline, **not** a Playwright test target. Verify your pipeline
-definition before using it. The checked-in test configuration name is
+example defaults to `15`; verify that this ID is a Playwright pipeline in your
+organization before using it. The checked-in test configuration name is
 `Playwright Auto Test`; if the setting is absent, the code falls back to
 `Playwrite Auto Test` (different spelling). Set the name explicitly if you want
 to match an existing Azure DevOps configuration.
@@ -468,7 +467,6 @@ machine. Classic build pipelines
 must define these five names as **queue-time variables**, each with **Let users
 override this value when running this pipeline** enabled, and have their own
 compatible execution tasks. The launcher does not add tasks or enable overrides.
-Legacy four-parameter Selenium/download templates are not compatible targets.
 
 ### Run from the Test Plan Runner
 
@@ -519,16 +517,9 @@ Legacy four-parameter Selenium/download templates are not compatible targets.
 
 | Symptom | What to check |
 | --- | --- |
-| No pipeline is listed or selected pipeline is rejected | Check the organization and pipeline project, `PipelineId`, `AllowedPipelineIds`, and your pipeline access. Do not select a download-only or release pipeline. |
+| No pipeline is listed or selected pipeline is rejected | Check the organization and pipeline project, `PipelineId`, `AllowedPipelineIds`, and your pipeline access. |
 | Case is invalid before queueing | Add a nonblank action to the Test Case, attach a validly named `.xlsx`/`.json` directly, and check for duplicate filenames or missing configuration permissions. |
 | Case fails after queueing | Open the pipeline logs and artifacts. The launcher does not validate workbook contents; check for invalid JSON/Excel, a missing environment, an invalid locator, or a failed assertion. |
 | Navigation or TLS fails | Open the exact URL from the machine/network where the browser runs; check VPN, firewall and TLS access. Do not ignore certificate errors or add fixed sleeps. |
 | A point cannot be prepared | Check the configured name, active/duplicate configurations and suite assignments. Uncertain setup responses are not retried automatically; inspect Test Plans before trying again. |
 | A secret is missing | Set it as a process variable for local runs or a pipeline secret mapped in the execution step; keep it out of JSON/Excel and reports. |
-
-The old PASelenium/TFVC materials and download-only trial are not prerequisites
-for this workflow. The retained `scripts\Get-TestCaseAttachments.ps1` is a
-separate legacy downloader for `MasterConfig.ini`, `ProjectConfig.ini`, `.xlsx`
-and `*objectrepo.ini`; it is not the Playwright workbook runner. Do not use the
-download-only pipeline or the old Classic release as a substitute for the
-Playwright YAML pipelines above.
