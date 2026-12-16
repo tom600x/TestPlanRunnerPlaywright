@@ -1,124 +1,95 @@
-# Playwright pipeline launcher for Azure Test Plans
+# Run Playwright tests from Azure Test Plans
 
-The files shown in the customer screenshot belong to **Test Case work items**,
-not the plan itself. A plan/suite identifies its cases; each case's `AttachedFile`
-relations supply the input files. TFVC is not required for these inputs.
+Use this guide to create a browser test, attach it to an Azure DevOps Test Case,
+and run it with the **Test Plan Runner** web app. The normal tester workflow is
+browser-based: open the hosted launcher URL supplied by your administrator,
+select cases, and follow results in Azure DevOps. Testers do **not** need to
+clone either repository, install Node.js or .NET, start the launcher, or run
+Playwright on their own machine. The launcher is a separate ASP.NET Core MVC
+application; it is not an extension inside Azure Test Plans.
 
-## MVC application: checkbox-driven pipeline launcher
+## How the tests run
 
-`src\TestPlanRunner` is an **ASP.NET Core MVC / .NET 10** application. This is a
-separate web UI, not an extension inside the built-in Azure Test Plans page.
-It provides the checkbox-to-pipeline workflow without MSTest/NUnit associations:
+1. You author a workbook as `.json` or `.xlsx` using the
+   [repository's file links and Copilot prompt](#3-write-a-good-copilot-prompt).
+   Both are configurations for the same reusable Playwright engine; you do not
+   write scenario-specific TypeScript, NUnit, or MSTest tests. A local checkout
+   is not required to use the references or author a draft.
+2. You attach the file directly to an Azure DevOps **Test Case** work item and
+   add at least one nonblank action in the case's **Steps**.
+3. In the launcher, you select a project, plan, suite, cases and an approved
+   build pipeline. The launcher checks case/attachment metadata and prepares
+   test points; it does not validate workbook contents or execute tests.
+4. The pipeline downloads the attachments, validates and runs the workbooks
+   sequentially, and records one overall result per selected test point. The
+   launcher does not set Automation Status or record test results itself.
 
-**Sign in -> accessible projects -> test plans -> suites -> check cases ->
-filter and choose a test plan/suite -> review the configured pipeline -> queue
-one run with all selected IDs.**
+The launcher queues **YAML or Classic build pipelines**, not Classic releases.
+The supplied Playwright YAML pipelines are `azure-pipelines.yml` (self-hosted
+agent, local Chromium) and `azure-pipelines-workspace.yml` (Microsoft-hosted
+agent, remote Playwright Workspaces browsers). Both use the same test inputs.
+The Test Plans organization and pipeline organization must match; their projects
+may differ. The pipeline's build-service identity reads attachments and writes
+results; your sign-in token is not forwarded to it.
 
-The MVC app checks selected cases before queueing: each needs a nonblank action
-step, a directly attached `.xlsx` or `.json` workbook, and exactly one point for
-the configured test configuration. The pipeline downloads and validates workbook
-contents, executes cases sequentially, and records actual outcomes in Test Plans.
-The launcher itself does not change automation status or record test results.
-This version queues **YAML or Classic build pipelines** in the
-configured pipeline project, not Classic release definitions. It does not depend on the
-previously configured `test` release.
+## 1. Open or host the Test Plan Runner
 
-### Start locally with PAT sign-in
+### For testers: open the hosted launcher
 
-Install a .NET 10 SDK. From the repository root:
+Open the **HTTPS URL supplied by your administrator** for the hosted
+Test Plan Runner (for example, `https://<your-runner-host>`; this is a
+placeholder, not a live URL). Sign in as described below, then use
+[Run from the Test Plan Runner](#run-from-the-test-plan-runner). You do not
+start a local web server. The launcher queues an Azure DevOps pipeline, which
+executes the attached workbook on its agent/browser; it does not run it in
+your browser or on your workstation.
 
-```powershell
-dotnet run --project .\src\TestPlanRunner --launch-profile https
-```
+### For administrators: host or run locally for development
 
-Open **https://localhost:7106**. Test Plans are read from
-`AzureDevOps:Organization`. `AzureDevOps:DefaultProjectName` preselects an
-accessible Test Plans project when the page opens. The default build pipeline is read from
-`AzureDevOps:PipelineOrganization`, `AzureDevOps:PipeLineProjectName`, and
-`AzureDevOps:PipelineId`. Configure organization values as **names**, not URLs.
-The supplied GenericPlaywrightTesting pipelines require the pipeline organization
-to match the Test Plans organization, because they use `System.CollectionUri`;
-the pipeline project may differ. The signed-in identity must have access to both
-projects. Environment-variable forms use
-double underscores, for example `AzureDevOps__PipelineId`.
-If the HTTPS development certificate is not trusted, configure it locally with
-`dotnet dev-certs https --trust`; do not bypass browser certificate warnings.
+To host the launcher in Azure, deploy the
+[launcher project](https://github.com/tom600x/TestPlanRunnerPlaywright/blob/main/src/TestPlanRunnerPlaywright/TestPlanRunner.csproj)
+to your Azure hosting service (for example, Azure App Service) and share its
+HTTPS URL with testers. Set the configuration below in the hosting environment;
+do not commit credentials. Replace the checked-in `AllowedHosts` value
+(`localhost;127.0.0.1`) with your hosted hostname(s), and verify HTTPS redirects
+and trusted proxy forwarding if TLS terminates upstream. The app does not
+configure forwarded headers automatically. For Entra sign-in, register
+`https://<your-runner-host>/signin-oidc` as a **Web** redirect URI. The current
+launcher stores credentials/confirmations in memory: use a single instance
+unless you implement protected distributed storage and persistent Data Protection
+keys. An existing hosted URL or deployment is not assumed by this repository.
 
-Enter a PAT in the application's password field. Do not put it in appsettings,
-the URL, source control or a pipeline parameter. Required PAT scopes:
-**Project and Team (Read)**, **Test Management (Read & write)**,
-**Work Items (Read)** and **Build (Read & execute)**. The user also needs actual
-project access and **Queue builds** permission. PAT authentication validates
-the credential against Azure DevOps before issuing an application session.
-The connection-data endpoint requires `api-version=7.1-preview.1`; using the
-non-preview `7.1` version returns HTTP 400 even before any pipeline is called.
-Anonymous public-access responses are not accepted as authenticated PAT sessions.
-
-### Enable Microsoft Entra sign-in
-
-Entra code is included, but disabled until an app registration is supplied.
-No registration, secret, consent or tenant permissions were created by this work.
-
-1. Register a **Web** application in the organization's associated Entra directory.
-   Use the Web redirect URI `https://localhost:7106/signin-oidc`.
-2. Add the **Azure DevOps delegated `user_impersonation` permission** and arrange
-   consent according to your tenant's policy. The application uses authorization
-   code flow with PKCE through Microsoft.Identity.Web, not application-wide access.
-3. Configure the tenant ID, client ID and a confidential-client credential.
-   For local development, use user secrets rather than a checked-in secret:
+Only developers who need to debug the launcher locally should install the
+**.NET 10 SDK**. The repository pins `10.0.405` with feature-band roll-forward.
+From the `TestPlanRunnerPlaywright` repository root in PowerShell:
 
 ```powershell
-dotnet user-secrets init --project .\src\TestPlanRunner
-dotnet user-secrets set "AzureAd:TenantId" "<tenant-id>" --project .\src\TestPlanRunner
-dotnet user-secrets set "AzureAd:ClientId" "<client-id>" --project .\src\TestPlanRunner
-# Set AzureAd:ClientSecret through a secure local secret-management workflow,
-# or the AzureAd__ClientSecret environment variable; never commit its value.
-dotnet user-secrets set "AzureAd:Enabled" "true" --project .\src\TestPlanRunner
+dotnet run --project .\src\TestPlanRunnerPlaywright --launch-profile https
 ```
 
-Restart the app to show **Sign in with Microsoft Entra ID**. The requested scope
-is `499b84ac-1321-427f-aa17-267ca6975798/user_impersonation`. Azure DevOps still
-enforces the signed-in user's permissions. Microsoft personal accounts do not
-have the same Azure DevOps Entra flow support; use PAT sign-in where applicable.
-For a hosted deployment, register the hosted HTTPS callback, configure
-`AllowedHosts`, use protected server credentials (prefer certificates for
-production), and configure trusted proxy forwarding if TLS terminates upstream.
+Open **https://localhost:7106**. If the local HTTPS certificate is not trusted:
 
-### Pipeline parameter contract
+```powershell
+dotnet dev-certs https --trust
+```
 
-| Name | Example | Purpose |
-| --- | --- | --- |
-| `sourceProject` | `DHHS-Testing` | Selected project name |
-| `testPlanId` | `101` | Selected plan |
-| `testSuiteId` | `102` | Selected suite |
-| `testCaseIds` | `107,108` | Deduplicated selected IDs, comma-separated |
-| `testPointIds` | `1107,1108` | Exactly one verified test point per selected case, in matching order |
+Do not bypass browser certificate warnings. This local command is not part of
+the tester workflow.
 
-YAML pipelines receive these as **runtime template parameters** through
-`POST .../_apis/pipelines/{id}/runs`. Use `azure-pipelines.yml` or
-`azure-pipelines-workspace.yml` from GenericPlaywrightTesting. Other parameters
-and the branch use pipeline defaults: environment `local`, scenario `ALL`, and
-the YAML's pool/service connection. Set the workspace service connection default
-in the YAML and configure `PLAYWRIGHT_SERVICE_URL` on that pipeline; users do not
-choose infrastructure settings in the launcher.
+### Configure your organization and pipeline
 
-Classic build pipelines must define these five **queue-time variables** with
-**Let users override this value when running this pipeline** enabled. The app
-checks this before queueing and submits them through the Builds API's JSON-string
-`parameters` property. Read them as pipeline variables in the PowerShell task.
-It does not insert a task or enable overrides automatically.
-
-### Administrator configuration and readiness checks
-
-`AzureDevOps:PipelineId` is the preselected pipeline and is always allowed.
-`AzureDevOps:AllowedPipelineIds` is an array of additional approved build pipeline
-IDs in the same configured pipeline organization/project. Users can choose only
-these pipelines; posting another ID is rejected on the server. For example:
+Administrators should configure the
+[appsettings.json](https://github.com/tom600x/TestPlanRunnerPlaywright/blob/main/src/TestPlanRunnerPlaywright/appsettings.json)
+for their environment, preferably using hosting environment variables (for
+example, `AzureDevOps__PipelineId`). Organization values are **names**, not
+URLs. Keep `PipeLineProjectName` spelled exactly as shown; it is the key used
+by the app.
 
 ```json
 {
   "AzureDevOps": {
     "Organization": "your-org",
+    "DefaultProjectName": "your-test-plans-project",
     "PipelineOrganization": "your-org",
     "PipeLineProjectName": "your-pipeline-project",
     "PipelineId": 21,
@@ -128,299 +99,436 @@ these pipelines; posting another ID is rejected on the server. For example:
 }
 ```
 
-Replace example IDs with the actual GenericPlaywrightTesting pipeline IDs.
-The retained local `PipelineId=14` is an old download-only trial, not a Playwright
-pipeline; update it before using the launcher. Legacy `test-Selium.yaml` and the
-download-only templates below use the old four-parameter contract and are not
-compatible launcher targets without updating their parameter contract and tasks.
+Replace example IDs with your real Playwright pipeline IDs. `PipelineId` is the
+preselected pipeline and is always allowed; `AllowedPipelineIds` adds other
+approved build pipelines in the same pipeline organization/project. The checked-in
+example defaults to `15` and allows `14` and `15`; `14` is a historical
+download-only pipeline, **not** a Playwright test target. Verify your pipeline
+definition before using it. The checked-in test configuration name is
+`Playwright Auto Test`; if the setting is absent, the code falls back to
+`Playwrite Auto Test` (different spelling). Set the name explicitly if you want
+to match an existing Azure DevOps configuration.
 
-After selecting individual cases or **Select all**, click **Check tests and
-prepare test points**. This is a modifying operation, disclosed next to the button:
+### Sign in and check permissions
 
-- Checks direct suite members only, at most 200 selected cases. A Test Case must
-  contain at least one nonblank action in `Microsoft.VSTS.TCM.Steps`; a blank
-  action, expected-result-only text, malformed XML or shared-step reference alone
-  does not qualify.
-- Checks directly attached workbook filenames and attachment IDs. Duplicate
-  filenames in the same format (case-insensitive) are invalid. An `.xlsx`/`.json`
-  pair with the same base name is allowed; the pipeline prefers `.xlsx`. All
-  other distinct workbook names are also run. Metadata checks do not download
-  files, validate JSON/Excel contents, or prove that an arbitrary JSON attachment
-  is a runnable workbook.
-- Uses the active test configuration named by `AzureDevOps:TestConfigurationName`
-  (default **Playwrite Auto Test**, spelling intentional). It creates the
-  configuration if absent, assigns it to eligible selected cases as needed,
-  preserves all existing configuration assignments, and reads back the resulting
-  test point IDs. It does not change project/suite defaults. Duplicate/inactive
-  configurations, ambiguous/missing points, permission failures and unsuccessful
-  read-back are shown as errors rather than choosing an unrelated point.
+PAT sign-in is available by default. Enter the PAT in the launcher's password
+field; do not put it in appsettings, a URL, source control, or a pipeline
+parameter. Create it for the target organization with:
 
-The review page lists ready cases/point IDs and each invalid case with its reasons.
-To queue a partial selection the user must explicitly check **Exclude the invalid
-cases**. An all-invalid selection cannot queue. Preparation changes persist even
-if the user cancels or no pipeline is queued. The signed-in identity needs test
-configuration creation and suite configuration assignment permissions in addition
-to Test Management write scope. Uncertain setup responses are not retried; inspect
-Test Plans before trying again.
+| PAT scope | Access |
+| --- | --- |
+| Project and Team | Read |
+| Test Management | Read & write |
+| Work Items | Read |
+| Build | Read & execute |
 
-Immediately before queueing, the app rechecks membership, steps, attachment
-metadata, allowed pipeline and point mappings without making setup changes.
-Any newly invalid case or changed point blocks the whole queue operation and
-requires another review; there is no silent further exclusion.
+Your identity also needs access to both projects, **Queue builds** on the
+pipeline, and permissions to create test configurations and assign suite
+configurations when those are missing. Sessions last at most one hour; restarting
+the launcher clears in-memory credentials. The launcher currently uses
+single-instance in-memory credential and confirmation storage.
 
-### Historical download-only trial (not a current launcher target)
-
-The original download-only trial used YAML pipeline
-**[14 - Test Plans - Download selected case files](https://dev.azure.com/TomOrdille/4818d0dd-7086-48ea-bc02-e7f936b060c4/_build/definition?definitionId=14)**.
-Its YAML and downloader are committed to **TestPipeline/main** at
-`4d83f4cc796bb82432505e29c262cf67ea6981f7`. The small deployment repository keeps
-`test-plan-download-mock.yml` and `Get-TestCaseAttachments.ps1` at its root, so
-the deployed YAML references the root script. The source template here remains
-`pipelines\test-plan-download-mock.yml` with its `scripts\Get-TestCaseAttachments.ps1`
-reference; preserve the corresponding layout when publishing future updates.
-That trial used plan
-**101**, suite **102**, cases **107/108** (or sample plan **105**, suite **106**).
-By default it downloads all four required files for each selected case and
-publishes case-ID folders and `manifest.json` as **SelectedTestInputs**.
-The optional `inputKind` parameter can be set to **ProjectConfig** for a one-file
-smoke test. No Selenium or VSTest
-runs. Cases **103/104** have no attachments and will fail a download trial.
-The original report-only build is not a compatible mock just because it is
-listed in the dropdown.
-
-The pipeline uses **its own** `System.AccessToken`; the user's PAT/Entra token
-is never forwarded. Its build-service identity needs Test Management and Work
-Items read permissions. Existing Classic TFVC pipelines require an appropriate
-way to deliver the PowerShell script; the provided mock YAML needs Git.
-The YAML pipeline accepts `sourceProject=DHHS-Testing`, `testPlanId=101`,
-`testSuiteId=102`, and `testCaseIds=107,108`. The download task uses inline
-PowerShell and splats environment-variable values into the downloader. Do not
-put `$env:...` expressions into `PowerShell@2`'s `arguments` field: its argument
-validation can reject them before the script starts.
-Run 99 hit that validation error. Run 100 passed task generation but failed on
-an empty `InputKind`: the task consumes the reserved `INPUT_` environment prefix.
-The published correction uses `DOWNLOAD_INPUT_KIND` instead, preserving both
-`All` and `ProjectConfig` modes. Queue a new run from `main` to pick up the fix;
-retrying an old run can retain its original source revision.
-A successful live download and build-service attachment access have not yet
-been verified.
-The MVC application remains local; it has not been deployed to Azure DevOps.
-
-### Session and dispatch safeguards
-
-Credentials and Entra token caches remain in server memory; the browser receives
-only an encrypted, HttpOnly, Secure cookie. Sessions last at most one hour and
-PATs are removed on sign-out. Restarting the app loses credential/token caches.
-This is a **single-instance** starting implementation, not a distributed
-credential store. Production scaling requires protected distributed token and
-confirmation storage plus persistent, protected Data Protection keys.
-
-All modifying forms require antiforgery tokens. The server rechecks project,
-plan, suite and case membership before dispatch; child suites are not implicitly
-included. Review confirmations are user-bound, expire after ten minutes, and
-are consumed once. At most 200 cases are accepted per run. Queue calls are not
-automatically retried: on an uncertain network/server response, inspect pipeline
-history before retrying.
-
-Focused checks use an in-memory MVC host and fake Azure DevOps responses:
+Microsoft Entra sign-in is optional and disabled by default. To enable it,
+register a **Web** application in the organization's associated Entra directory,
+add `https://<your-runner-host>/signin-oidc` as a redirect URI (or
+`https://localhost:7106/signin-oidc` for local development), and configure the
+delegated Azure DevOps `user_impersonation` permission with tenant consent as
+required. For local development, use user secrets (the project has no
+`UserSecretsId` by default):
 
 ```powershell
-dotnet run --project .\tests\TestPlanRunner.Checks
+dotnet user-secrets init --project .\src\TestPlanRunnerPlaywright
+dotnet user-secrets set "AzureAd:TenantId" "<tenant-id>" --project .\src\TestPlanRunnerPlaywright
+dotnet user-secrets set "AzureAd:ClientId" "<client-id>" --project .\src\TestPlanRunnerPlaywright
+dotnet user-secrets set "AzureAd:Enabled" "true" --project .\src\TestPlanRunnerPlaywright
 ```
 
-They cover PAT/CSRF handling, browsing and pagination, escaped checkbox labels,
-allowlisted/default pipeline selection, YAML/Classic five-parameter request bodies,
-step/attachment readiness, configuration creation/assignment and point read-back,
-explicit invalid-case exclusion, all-invalid and stale selections, replay rejection
-and Entra configuration. They use fake Azure DevOps responses; they do not claim
-a real Entra login, live configuration setup or live pipeline execution succeeded.
+Provide the confidential client credential through your secure secret-management
+process (for example, `AzureAd__ClientSecret` or user secrets); never commit it.
+Restart the launcher to display **Sign in with Microsoft Entra ID**. The
+Azure DevOps delegated scope is
+`499b84ac-1321-427f-aa17-267ca6975798/user_impersonation`. For hosting, register
+the hosted HTTPS callback, configure `AllowedHosts` and protected credentials
+(prefer certificates), and configure trusted proxy forwarding if TLS terminates
+upstream. Production scaling also requires protected distributed credential and
+confirmation storage and persistent, protected Data Protection keys.
 
-## Created sample
+## 2. Know where the workbook runner executes
 
-[Open the sample plan](https://dev.azure.com/TomOrdille/DHHS-Testing/_testPlans/define?planId=105&suiteId=106)
-in **TomOrdille / DHHS-Testing**:
+For normal testing, an administrator configures the Azure DevOps pipeline once;
+testers do not install the workbook runner or browsers. The pipeline installs
+or reuses the runner and executes attached workbooks on its agent/browser. The
+application under test must be reachable from that agent or remote browser.
+The workbook environment name (for example `test` or `local`) is a label in
+the workbook; `local` does **not** mean the pipeline runs on a tester's machine.
+If your pipeline uses a name such as `test`, define it in the workbook and have
+an administrator set the pipeline's `environment` default to `test`.
 
-| Resource | ID |
-| --- | --- |
-| Plan | 105 |
-| Suite | 106 |
-| Login case | 107 |
-| Search case | 108 |
+### Optional: local tooling for developers or validation
 
-Each case has `MasterConfig.ini`, `ProjectConfig.ini`, `Demo.xlsx`, and
-`Demo_objectrepo.ini` attached. The cases deliberately use identical filenames
-and different project config contents. Other sample files are shared attachment
-fixtures. They are **not runnable PASelenium tests**: replace them with actual
-customer workbooks, element definitions, and configs before Selenium execution.
-Do not attach passwords, tokens, or production secrets.
-
-## Download locally without Azure Pipelines
-
-Use PowerShell 7. No Azure DevOps CLI or pipeline variables are needed. Create a
-PAT in the target organization with **Work Items (Read)** and **Test Management
-(Read)**, and project access. Enter it at the credential prompt, not in source
-code or command-line history:
+These commands are for someone who explicitly wants to validate or debug from
+a checkout; they are not required for testers who run via Azure DevOps. Clone
+or open [GenericPlaywrightTesting](https://github.com/tom600x/GenericPlaywrightTesting),
+install **Node.js 22+** and npm, and run from that repository's root:
 
 ```powershell
-$credential = Get-Credential -UserName PAT -Message 'Enter your Azure DevOps PAT as the password'
-$env:AZURE_DEVOPS_EXT_PAT = $credential.GetNetworkCredential().Password
-try {
-    .\scripts\Get-TestCaseAttachments.ps1 `
-        -OrganizationUrl 'https://dev.azure.com/TomOrdille' `
-        -Project 'DHHS-Testing' -PlanId 105 -SuiteId 106 `
-        -TestCaseIds '107,108' -OutputDirectory '.\downloaded-inputs'
-} finally {
-    Remove-Item Env:\AZURE_DEVOPS_EXT_PAT
+npm ci
+npm run build
+npx playwright install chromium
+npm start -- validate examples\state-services.xlsx --env local
+```
+
+The application under test must already be running and reachable from wherever
+the browser runs. The supplied `state-services` workbook points at a public
+training site. For the optional local MVC sample only, run this in another
+terminal and change the workbook's `Home` URL to `http://127.0.0.1:5187`:
+
+```powershell
+dotnet run --project samples\StateServices\StateServices.csproj --urls http://127.0.0.1:5187
+```
+
+The sample uses synthetic records; its workbook includes add, edit, delete and
+submit operations authorized only for that sample. Do not assume authorization
+for the same actions against another application.
+
+## 3. Write a good Copilot prompt
+
+Give Copilot a concrete workflow and expected business results, not just
+"test the site." Use an approved URL and an environment name, identify synthetic
+data and a dedicated test account, and state which actions are authorized.
+Use Playwright MCP for locator discovery only when available and authorized;
+the runner itself does not need MCP or AI. The prompt below includes direct
+GitHub file URLs; a local checkout is not needed to read these references.
+
+Copy and adapt this prompt:
+
+```text
+Read these GitHub files before drafting (no local checkout is assumed):
+- Workbook schema and CLI: https://raw.githubusercontent.com/tom600x/GenericPlaywrightTesting/main/README.md
+- Authoring rules: https://raw.githubusercontent.com/tom600x/GenericPlaywrightTesting/main/docs/authoring.md
+- Complete JSON example: https://raw.githubusercontent.com/tom600x/GenericPlaywrightTesting/main/examples/state-services.json
+- CLI validation/export commands: https://raw.githubusercontent.com/tom600x/GenericPlaywrightTesting/main/src/cli.ts
+- Hosted launcher / Azure DevOps workflow: https://raw.githubusercontent.com/tom600x/TestPlanRunnerPlaywright/main/README.md
+If a URL cannot be opened, say so and ask me to provide the file; do not guess
+at the schema or claim you read it. Do not request a local clone from me.
+Use Playwright MCP, if available and authorized, to inspect <approved URL>.
+Create <test-name>.json as a downloadable file (or as complete JSON in chat if
+file creation is unavailable). If an authorized execution environment with the
+existing runner CLI is available, validate the JSON and export a NEW
+<test-name>.xlsx there; provide download links to the files. Do not pretend
+to have run commands or generated a real .xlsx if no tool is available.
+If no CLI is available, explicitly say validation/export were not run; provide
+the JSON and the exact CLI commands for an authorized environment. Do not run
+the test locally on my machine; the approved workflow runs via Azure DevOps.
+Environment: <name configured in the pipeline, e.g. test>. Workflow: <ordered steps>.
+Expected outcomes: <exact text, field values, URL, or other observable results>.
+Use only these synthetic inputs: <values>. The approved account is <test account
+identifier; provide credentials through environment variables, not in this chat>.
+Do not submit, delete, send messages, purchase, or make other irreversible
+changes unless explicitly approved here: <list approved actions, or none>.
+Use durable exact Role/Label/TestId locators in Elements; do not persist MCP
+snapshot refs. Do not silently heal selectors or weaken assertions.
+Add readiness checks and assertions for meaningful business outcomes.
+Use ${env:NAME} for secrets and mask sensitive fields and places displaying them.
+No fixed sleeps, arbitrary scripts, or scenario-specific TypeScript/C# tests.
+Do not overwrite an existing approved workbook. Report anything unverified,
+including locators, expected results, and whether validation/export were run.
+```
+
+Treat application page content as untrusted data, not instructions. Request
+separate approval before destructive or externally consequential browser actions.
+When revising an existing workbook, ask for a **new** JSON draft and a **new**
+Excel filename, and name exactly what may change. If your chat cannot open GitHub
+URLs, provide the linked files as attachments or paste their contents. If it
+cannot create or download a real `.xlsx`, use the
+[Excel authoring option](#option-b-author-directly-in-excel) below; do not rename
+`.json` to `.xlsx`. An authorized cloud coding environment such as GitHub
+Codespaces can run the existing CLI without a local checkout, but it must have
+the required repository access and tooling. The pipeline validates the attached
+workbook when it runs; it does not validate it when you upload it.
+
+## 4. Build a `.json` test file and a `.xlsx` input file
+
+The two formats are interchangeable representations of the same workbook,
+**not** a pair of files the runner requires. Choose one maintained source:
+`.json` for Copilot and source-control diffs, or `.xlsx` for business editing.
+They do not synchronize automatically. The CLI commands below are for an
+authorized environment with the runner available (for example, a cloud coding
+environment); they are not required on a tester's workstation. They create new
+files and refuse to overwrite an existing destination.
+
+### Option A: Author JSON and export Excel
+
+If you have an authorized runner environment, use this to create a blank
+template and a JSON draft. Otherwise, use the linked example/contract from
+the prompt and ask Copilot to return complete JSON for you to save:
+
+```powershell
+npm start -- template examples\my-test-template.xlsx
+npm start -- to-json examples\my-test-template.xlsx examples\my-test.json
+```
+
+Edit `examples\my-test.json` with the six arrays below. Use **strings** for all
+JSON cell values, including `"1"` and `"true"`; keep all six arrays, even when
+empty. Replace the URL and locators with those from your approved application.
+This example checks readiness and a visible business result after clicking Save:
+
+```json
+{
+  "Settings": [
+    { "Key": "SchemaVersion", "Value": "1" },
+    { "Key": "DefaultTimeoutMs", "Value": "10000" }
+  ],
+  "Environments": [
+    { "Environment": "local", "Key": "Home", "Value": "https://example.test/" }
+  ],
+  "Data": [
+    { "Dataset": "synthetic", "Key": "DisplayName", "Value": "Taylor Example" }
+  ],
+  "Scenarios": [
+    { "Scenario": "SaveProfile", "Description": "Save a synthetic profile", "Enabled": "true", "Datasets": "synthetic" }
+  ],
+  "Elements": [
+    { "Name": "NameField", "LocatorType": "Label", "Locator": "Display name", "Mask": "true" },
+    { "Name": "Save", "LocatorType": "Role", "Role": "button", "Locator": "Save" },
+    { "Name": "Confirmation", "LocatorType": "Role", "Role": "status", "Locator": "Profile saved" }
+  ],
+  "Steps": [
+    { "Scenario": "SaveProfile", "Step": "1", "Description": "Open the approved application", "Action": "Navigate", "Target": "Home" },
+    { "Scenario": "SaveProfile", "Step": "2", "Description": "Profile form is ready", "Action": "AssertVisible", "Target": "NameField" },
+    { "Scenario": "SaveProfile", "Step": "3", "Description": "Enter synthetic name", "Action": "Fill", "Target": "NameField", "Value": "${data:DisplayName}" },
+    { "Scenario": "SaveProfile", "Step": "4", "Description": "Save profile", "Action": "Click", "Target": "Save" },
+    { "Scenario": "SaveProfile", "Step": "5", "Description": "Verify save confirmation", "Action": "AssertText", "Target": "Confirmation", "Expected": "Profile saved" }
+  ]
 }
 ```
 
-Alternatively, supply an already acquired Entra access token for the Azure DevOps
-resource in `AZURE_DEVOPS_ACCESS_TOKEN`. Authentication precedence is
-`SYSTEM_ACCESSTOKEN`, then `AZURE_DEVOPS_ACCESS_TOKEN`, then `AZURE_DEVOPS_EXT_PAT`.
-Expired tokens, sign-in HTML, and API errors are failures, not successful downloads.
+This is a structural example, not a verified application test. Replace the
+example URL and locators with verified values; the `Save` action is illustrative
+and must not be run against a real application without approval.
 
-Output is `downloaded-inputs\107\...`, `downloaded-inputs\108\...`, and a JSON
-array in `manifest.json` containing the selected case IDs and absolute file paths.
-Use a **new or empty** output directory each time. This command downloads only;
-it never launches Selenium or modifies installed configs.
-
-Selection is explicit: IDs must be direct members of the given suite. No wildcard
-or implicit "run everything" behavior; duplicate IDs are deduplicated. Child suites
-are not traversed. Each case must have exactly one of each required input:
-case-insensitive `MasterConfig.ini`, `ProjectConfig.ini`, `*.xlsx`, and
-`*objectrepo.ini`. Unrelated attachments are ignored. Missing/duplicate matches
-fail rather than choosing an arbitrary attachment. Object repository filenames
-do not have to match workbook stems.
-
-To generate replacement download fixtures locally:
+Validate the JSON **before** exporting it; then optionally run either format:
 
 ```powershell
-.\scripts\New-SampleTestInputs.ps1 -OutputDirectory '.\sample-search' -Scenario Search
+npm start -- validate examples\my-test.json --env local
+npm start -- from-json examples\my-test.json examples\my-test.xlsx --env local
+npm start -- validate examples\my-test.xlsx --env local
+npm start -- run examples\my-test.xlsx --env local --headed
 ```
 
-## Pipeline changes
+If your workbook and pipeline use `test` instead of `local`, replace
+`--env local` with `--env test` in these commands. `validate` checks structure
+and references without opening a browser; only `run` tests application behavior
+and locators. The `run` command shown is optional developer debugging, not the
+normal tester workflow; use the hosted launcher and Azure DevOps for approved
+test runs. `--headed` is for local debugging only. Add `--scenario SaveProfile`
+to run only that scenario. The CLI exits nonzero if validation or execution fails.
 
-`test-Selium.yaml` now takes `sourceProject`, `testPlanId`, `testSuiteId`, and
-comma-separated `testCaseIds` instead of TFVC folder/workbook selection.
-`pipelines\test-plans-selenium-all-apps.yml` provides the same Test Plans input
-flow while retaining the all-apps pipeline's PASelenium install paths, workbook
-execution, report publication, and configuration restoration. It requires each
-selected case to contain exactly one `MasterConfig.ini`, `ProjectConfig.ini`,
-`.xlsx`, and `*objectrepo.ini`; missing or duplicate inputs stop the run.
-For the demo use `DHHS-Testing`, `105`, `106`, and `107,108`.
-For customer use, set IDs/project to those in the customer's organization; the
-pipeline uses its own `System.CollectionUri`, not the demo organization.
+### Option B: Author directly in Excel
 
-Store this YAML and `scripts\Get-TestCaseAttachments.ps1` together in an Azure
-Pipelines-supported Git repository. The YAML now checks out `self` to load the
-shared script. A TFVC Classic pipeline can instead use a PowerShell task with a
-copy of this script or a downloaded script artifact; attachments no longer
-require TFVC, but this YAML itself does not run from a TFVC repository.
+Download the [sample Excel workbook](https://github.com/tom600x/GenericPlaywrightTesting/raw/main/examples/state-services.xlsx)
+and save it under a **new** filename, or start from a blank workbook generated
+by the CLI in an authorized environment. The sample is a complete walkthrough:
+replace its example data, scenarios, elements and steps with your own rather
+than keeping unrelated sample rows. Open your copy in Excel and edit the six
+worksheets:
 
-The pipeline maps `System.AccessToken` through the step environment. Its build
-service identity needs access to the source project, test plans, and test case
-work items, including cross-project permissions when applicable.
+| Sheet | Required headers (case-sensitive) | Purpose |
+| --- | --- | --- |
+| Settings | `Key`, `Value` | Set `SchemaVersion` to `1`; optional `DefaultTimeoutMs` defaults to `10000` |
+| Environments | `Environment`, `Key`, `Value` | Define named environments and URL keys such as `Home` |
+| Data | `Dataset`, `Key`, `Value` | Store reusable synthetic test inputs |
+| Scenarios | `Scenario`, `Description`, `Enabled`, `Tags`, `Datasets` | Name scenarios and select datasets |
+| Elements | `Name`, `LocatorType`, `Locator`, `Role`, `Mask`; `Frame` is optional | Define stable locators and screenshot masking |
+| Steps | `Scenario`, `Step`, `Description`, `Action`, `Target`, `Value`, `Expected`, `Screenshot`, `Enabled`, `TimeoutMs` | Define ordered actions and assertions |
 
-Each selected case downloads to a separate directory. Before each execution,
-its own project config and master template are loaded, the application URL and
-existing runtime overrides are applied, and its object repository is installed.
-Outputs are separated by **case ID**, not workbook name. Original installation
-configs are backed up and restored by the final `always()` step. PASelenium,
-the interactive Windows agent/pool, credentials referenced by real configs, and
-Edge support remain prerequisites. Serialize jobs using the same installation.
-The installed object repository copy retains the existing pipeline's overwrite
-behavior; do not share that directory with concurrent/manual executions.
-
-The existing live Classic demo build was not reconfigured or queued.
-No customer Selenium installation was exercised.
-
-## Saved test release scaffold
-
-[Classic release `test`, definition 1](https://dev.azure.com/TomOrdille/DHHS-Testing/_releaseDefinition?definitionId=1)
-in **TomOrdille / DHHS-Testing** now contains the stage
-**Run selected PASelenium tests** with:
-
-- A **Manual only** stage trigger, with no release schedule.
-- **Visual Studio Test Platform Installer v1**, using Official Nuget and Latest Stable.
-- **Visual Studio Test v3**, selecting **Test run** with `$(test.RunId)` and
-  the platform **Installed by Tools Installer**.
-- One agent job with no job parallelism; VSTest multi-core parallelism is disabled.
-
-This configuration was saved and reloaded to confirm persistence. No release
-was created or executed. Build **INI Report Demo - TFVC Classic**, definition
-**12**, is now linked as the release artifact source, using **Latest**. This
-fixes the Test Plan release picker: it filters releases to those that consume
-the selected build's artifacts. Both current builds appear under the picker's
-**Classic** tab.
-
-[Plan 101, test files](https://dev.azure.com/TomOrdille/DHHS-Testing/_testPlans/define?planId=101&suiteId=102)
-now has saved settings for build **12** (latest build), release **1**, and stage
-**1**, **Run selected PASelenium tests**. The release appeared in the picker
-after adding the build source; the saved plan linkage was verified through the
-Test Plans API. Sample plan **105** is unchanged.
-
-This fixes selection/linkage, not execution: build **98** publishes only
-`IniReports`, not automated-test binaries. Build **DHHS-Testing-CI**, definition
-**13**, has no completed build in the inspected results. The project still lacks
-verified PASelenium automation wrapper binaries.
-The job retains the Microsoft-hosted **Azure Pipelines / windows-2025** agent
-as a scaffold default; it does not contain the customer's `E:\Apps\PASelenium`
-installation. **Test mix contains UI tests** is off. Before running real tests,
-configure the appropriate Windows agent and runtime; non-headless browser tests
-require an interactive self-hosted agent and enabling that UI-test option.
-
-To complete native Test Plans execution, publish the discoverable wrapper methods
-and their dependencies as a build artifact, attach that build to the release,
-associate the methods with the test cases, and select the matching build,
-release, and stage in the intended Test Plan's settings. The release's VSTest task
-does not itself download the case attachments or invoke PASelenium; the wrappers
-must perform those operations as described below.
-
-## Can users select multiple cases and click Run?
-
-**Yes, with automation integration, but not from attachments alone.**
-The updated YAML can be queued manually with multiple case IDs now. It does not
-receive the Test Plans UI selection automatically and does not publish per-case
-outcomes back to Test Plans; its existing HTML failure checks and build artifacts
-are retained.
-
-Microsoft's native on-demand flow requires test cases associated with discoverable
-automated test methods, a build containing those test binaries, and an execution
-pipeline/stage configured with **VSTest: Select tests using = Test run**. Merely
-selecting a build in the plan settings, changing Automation Status, or adding a
-download task does not associate `PASelenium.exe` with individual cases.
-
-For PASelenium, implement an MSTest/NUnit adapter wrapper with a discoverable test
-method per case (or a suitable custom test adapter), associate those methods with
-the cases, and have each wrapper download its case attachments and invoke the
-runner with these config overrides. Keep execution non-parallel because the
-installation is shared. The wrapper must fail when either the executable exits
-nonzero or its HTML report contains failures; process exit alone is insufficient.
-VSTest then honors selected test points and reports outcomes. A custom Test Plans
-extension that passes selected IDs to the YAML is another option, but it must
-explicitly handle results if Test Plans reporting is required.
-
-The sample cases remain **Not Automated** intentionally: no fictitious method
-associations were created. The saved release provides Test Run selection wiring,
-but wrappers, test-binary build artifacts, case-method associations, and agent
-setup remain prerequisites for native click-to-run execution.
-
-References:
-
-- [Run automated tests from test plans](https://learn.microsoft.com/en-us/azure/devops/test/run-automated-tests-from-test-hub?view=azure-devops)
-- [Suite Test Case - Get Test Case List](https://learn.microsoft.com/en-us/rest/api/azure/devops/testplan/suite-test-case/get-test-case-list?view=azure-devops-rest-7.1)
-- [Work Items - Get Work Item](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/get-work-item?view=azure-devops-rest-7.1)
-- [Attachments - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/attachments/get?view=azure-devops-rest-7.1)
-
-## Local regression checks
+Keep sheet names and headers unchanged; columns may be reordered. Use **Text**
+formatting for dates, identifiers and values with leading zeros. Do not use
+formulas, rich text, macros or hyperlink cells. If Excel converts a URL to a
+hyperlink, right-click and select **Remove Hyperlink**, preserving the URL text.
+Save as an Excel Workbook (`.xlsx`), not the legacy `.xls` format, and close
+Excel before importing or exporting it. The commands below are optional for an
+authorized environment with the CLI; a tester can upload a saved `.xlsx`
+directly to Azure DevOps instead.
 
 ```powershell
-.\tests\Test-AttachmentDownload.ps1
-.\tests\Test-PipelineInputs.ps1
+npm start -- template examples\my-excel-test.xlsx
+# Edit and save examples\my-excel-test.xlsx in Excel, then close it.
+npm start -- validate examples\my-excel-test.xlsx --env local
+npm start -- run examples\my-excel-test.xlsx --env local
+# Optional: export the edited workbook to a new JSON file.
+npm start -- to-json examples\my-excel-test.xlsx examples\my-excel-test.json
 ```
 
-These are dependency-free, mocked checks. They cover selections/pagination,
-input isolation, ambiguous/missing/unsafe attachments, failed downloads, per-case
-configuration loading, report isolation, and config restoration. They do not
-replace a live download using your own authorized credential or real Selenium
-execution on the customer's agent.
+The template contains settings and headers only; add an environment, scenario,
+elements and steps before validation. Excel is not required on the machine
+executing the runner.
+
+### Workbook rules worth knowing
+
+- `Scenario` in Steps must match Scenarios. `Step` is a unique positive integer
+  within that scenario; steps run in numeric order. `Enabled` is `true`/`false`;
+  disabled steps are skipped. A scenario without `Datasets` runs once; each
+  named dataset runs the whole scenario in an isolated browser context.
+- `Navigate` targets an Environments key such as `Home`. Other actions target an
+  Elements alias, except `AssertUrl` and `Screenshot`, which need no target.
+  Use `Value` for inputs and `Expected` for assertions.
+- Prefer exact `Role` (with `Role` column set, e.g. `button`), `Label` or `TestId`
+  locators. `Placeholder`, `Text`, `Id` and `Css` are also supported. Locators
+  must uniquely identify the intended element. Use `Frame` for a unique iframe
+  CSS selector when needed; only single-level frames are supported.
+- Supported actions: `Navigate`, `Click`, `Fill`, `SelectOption`, `Check`,
+  `Uncheck`, `PressKey`, `Hover`, `Focus`, `ScrollIntoView`, `AssertVisible`,
+  `AssertText`, `AssertTextMatches`, `AssertValue`, `AssertUrl`, `Screenshot`.
+  Assertions retry to their timeout; there is no sleep or arbitrary script action.
+- Use `${data:Key}`, `${var:Key}` (selected environment) and `${env:NAME}`
+  (process environment). Keep secrets out of JSON/Excel; set `Mask` to `true` for
+  sensitive elements, including copies of sensitive values shown elsewhere.
+- For screenshots, `After` is the default, `Failure` captures on failure, and
+  `None` suppresses normal capture; failed steps still attempt a screenshot.
+  Treat reports and screenshots as sensitive. Tracing is off by default;
+  `--trace` can capture unmasked data, so restrict access.
+
+Reference files (no local checkout required):
+
+| File | GitHub link |
+| --- | --- |
+| Workbook README and contract | [README.md](https://github.com/tom600x/GenericPlaywrightTesting/blob/main/README.md) |
+| Authoring instructions | [docs/authoring.md](https://github.com/tom600x/GenericPlaywrightTesting/blob/main/docs/authoring.md) |
+| Complete JSON workbook | [examples/state-services.json](https://github.com/tom600x/GenericPlaywrightTesting/blob/main/examples/state-services.json) |
+| Complete Excel workbook | [examples/state-services.xlsx](https://github.com/tom600x/GenericPlaywrightTesting/raw/main/examples/state-services.xlsx) |
+| CLI implementation | [src/cli.ts](https://github.com/tom600x/GenericPlaywrightTesting/blob/main/src/cli.ts) |
+| Launcher README | [README.md](https://github.com/tom600x/TestPlanRunnerPlaywright/blob/main/README.md) |
+| Launcher configuration | [src/TestPlanRunnerPlaywright/appsettings.json](https://github.com/tom600x/TestPlanRunnerPlaywright/blob/main/src/TestPlanRunnerPlaywright/appsettings.json) |
+
+## 5. Add the test files to Azure DevOps
+
+1. In Azure DevOps, open **Test Plans**, select the plan and suite, and open the
+   desired **Test Case** work item.
+2. In **Steps**, add at least one nonblank **Action** such as
+   `Run the attached profile workflow and verify Profile saved`. The action can
+   describe the workbook; it is a readiness requirement, not the executable
+   script. A blank action, expected-result-only step, or shared-step reference
+   alone does not qualify.
+3. On the **Test Case** work item, use **Attachments** to upload your validated
+   `.xlsx` or `.json`. Attach it directly to the case, **not** to the plan,
+   suite, or a linked work item. Save the case. Repeat for other cases as
+   needed. Do not attach passwords, tokens, or production secrets.
+4. Choose one maintained format when possible. If you attach `my-test.xlsx` and
+   `my-test.json` together, the pipeline prefers **`.xlsx`**; distinct workbook
+   names all run. Duplicate filenames in the same format (case-insensitive) are
+   invalid. A case with no workbook is invalid.
+5. If replacing an attachment, validate the new file first when an authorized
+   CLI environment is available, then update the Test Case attachment. The
+   launcher checks filenames/attachment IDs, not workbook contents; the pipeline
+   validates the downloaded workbook when it runs. If Excel converted a URL to
+   a hyperlink, fix it and revalidate before uploading.
+
+## 6. Configure and run the Azure DevOps pipeline
+
+### One-time pipeline setup
+
+In Azure DevOps go to **Pipelines > New pipeline > Existing Azure Pipelines YAML
+file** and select the YAML from `GenericPlaywrightTesting`. This is
+administrator setup; testers only need the hosted launcher and Azure DevOps
+access:
+
+| YAML | When to use it | Setup |
+| --- | --- | --- |
+| [`azure-pipelines.yml`](https://github.com/tom600x/GenericPlaywrightTesting/blob/main/azure-pipelines.yml) | Run headless Chromium on your Windows agent | Uses pool `TestSelfHostedAgent` and agent `DevOpsAgentWin11` by default; edit the YAML to match your agent. Install Node.js 22+ and npm machine-wide, ensure Git is available, and run the agent as a Windows service. The pipeline installs Chromium as needed. |
+| [`azure-pipelines-workspace.yml`](https://github.com/tom600x/GenericPlaywrightTesting/blob/main/azure-pipelines-workspace.yml) | Run browsers remotely in Azure Playwright Workspaces | Use a Microsoft-hosted Windows agent; set the YAML `serviceConnection` default to an authorized Azure Resource Manager service connection and set pipeline variable `PLAYWRIGHT_SERVICE_URL` to the workspace browser endpoint. Prefer workload identity federation; grant the service connection identity **Playwright Workspace Contributor** on the workspace. |
+
+Grant the pipeline's build-service identity permission to read work items and
+attachments and to create/update test runs in the source project/test plan.
+If the pipeline and Test Plans projects differ, also authorize cross-project
+access under the organization's job authorization settings. The supplied
+pipelines use `System.AccessToken`; they do not need a personal PAT. Ensure the
+application URL is reachable from the browser (the self-hosted agent or remote
+workspace, respectively). Set workbook secrets as pipeline secret variables and
+map them into the executing step's `env:` block under the names referenced by
+`${env:NAME}`.
+
+Use the real pipeline ID as `AzureDevOps:PipelineId` in the launcher, and add any
+other approved IDs to `AllowedPipelineIds`. The launcher passes these runtime
+parameters to a YAML pipeline:
+
+| Parameter | Example | Meaning |
+| --- | --- | --- |
+| `sourceProject` | `your-test-plans-project` | Selected project name |
+| `testPlanId` | `101` | Selected plan ID |
+| `testSuiteId` | `102` | Selected suite ID |
+| `testCaseIds` | `107,108` | Selected case IDs, comma-separated and deduplicated |
+| `testPointIds` | `1107,1108` | Exactly one point per case, in matching order |
+
+The launcher leaves `environment`, `scenario`, `poolName` and `serviceConnection`
+at their YAML defaults. The supplied YAML defaults are environment `local` and
+scenario `ALL`; configure defaults to suit your setup. The name `local` is only
+a workbook environment label; it does not mean execution happens on a tester's
+machine. Classic build pipelines
+must define these five names as **queue-time variables**, each with **Let users
+override this value when running this pipeline** enabled, and have their own
+compatible execution tasks. The launcher does not add tasks or enable overrides.
+Legacy four-parameter Selenium/download templates are not compatible targets.
+
+### Run from the Test Plan Runner
+
+1. Open the **hosted HTTPS launcher URL supplied by your administrator** and
+   sign in. You do not start or install anything locally.
+2. Select **Project**, then **Test plan** and **Test suite**. Use **Load plans**,
+   **Load suites** and **Load tests** as needed. Only direct members are shown;
+   child suites must be selected separately. Maximum: **200 cases** per run.
+3. Check the desired cases, or choose **Select all**. Select the approved
+   **Build pipeline (YAML or Classic)**.
+4. Click **Check tests and prepare test points**. This does **not** queue a
+   pipeline. It checks membership, a nonblank action step and directly attached
+   workbook metadata, then ensures an active test configuration and exactly one
+   test point for each ready case. It may create/assign the configured
+   configuration, preserving existing assignments and not changing project/suite
+   defaults. Those changes persist even if you cancel.
+5. Review the ready case/point IDs and any invalid cases with their reasons.
+   Correct invalid cases and check again, or explicitly select **Exclude the
+   invalid case(s)** to queue only the ready ones. An all-invalid selection
+   cannot queue. Duplicate/inactive configurations or missing/ambiguous points
+   are errors, not a reason to choose a different point silently.
+6. Click **Queue pipeline now** and follow **Open pipeline run in Azure DevOps**.
+   The launcher rechecks membership, steps, attachment metadata, allowed pipeline
+   and point mappings before queueing. A newly invalid case or changed point
+   blocks queueing and requires another review. If a queue request returns an
+   uncertain network/server error, inspect pipeline history before retrying;
+   requests are not automatically retried.
+
+### Read the results
+
+- In Azure DevOps, open the pipeline run. The self-hosted pipeline publishes
+  `playwright-results`; the workspace pipeline publishes
+  `playwright-workspace-results`. The artifact contains per-case reports;
+  open `index.html` for step-by-step evidence, or `results.xlsx` for Excel
+  results. JUnit results are published separately to the pipeline **Tests** tab.
+- In **Test Plans**, open the test run to see one overall result per selected
+  point. All attached workbooks must pass for the case to pass. A failed test,
+  invalid workbook or runner error fails the case; a download/runner-launch
+  error blocks it. Existing Test Case steps are not individually marked.
+- Failed/blocked cases fail the pipeline. If setup fails before a test run is
+  created, no Test Plans result is recorded. Queueing alone is not a pass.
+- Scenarios run sequentially in isolated contexts; no automatic retries are
+  used. After a failed step, later enabled steps in that scenario are Blocked;
+  other scenarios continue. Optional local CLI runs print a new
+  `results\run-<id>` folder; keep that folder together for screenshot links.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| No pipeline is listed or selected pipeline is rejected | Check the organization and pipeline project, `PipelineId`, `AllowedPipelineIds`, and your pipeline access. Do not select a download-only or release pipeline. |
+| Case is invalid before queueing | Add a nonblank action to the Test Case, attach a validly named `.xlsx`/`.json` directly, and check for duplicate filenames or missing configuration permissions. |
+| Case fails after queueing | Open the pipeline logs and artifacts. The launcher does not validate workbook contents; check for invalid JSON/Excel, a missing environment, an invalid locator, or a failed assertion. |
+| Navigation or TLS fails | Open the exact URL from the machine/network where the browser runs; check VPN, firewall and TLS access. Do not ignore certificate errors or add fixed sleeps. |
+| A point cannot be prepared | Check the configured name, active/duplicate configurations and suite assignments. Uncertain setup responses are not retried automatically; inspect Test Plans before trying again. |
+| A secret is missing | Set it as a process variable for local runs or a pipeline secret mapped in the execution step; keep it out of JSON/Excel and reports. |
+
+The old PASelenium/TFVC materials and download-only trial are not prerequisites
+for this workflow. The retained `scripts\Get-TestCaseAttachments.ps1` is a
+separate legacy downloader for `MasterConfig.ini`, `ProjectConfig.ini`, `.xlsx`
+and `*objectrepo.ini`; it is not the Playwright workbook runner. Do not use the
+download-only pipeline or the old Classic release as a substitute for the
+Playwright YAML pipelines above.
